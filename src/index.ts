@@ -23,7 +23,7 @@ import type {
   UploadAttachmentRequest,
   WebhookEndpointResponse,
   WebhookDeliveryResponse,
-} from './types'
+} from './types.js'
 import {createHmac, timingSafeEqual} from 'node:crypto'
 
 const DIGITS_ONLY_RE = /^\d+$/
@@ -593,4 +593,4 @@ export class AccountingKitClient {
   }
 }
 
-export type * from './types'
+export type * from './types.js'

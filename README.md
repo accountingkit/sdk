@@ -13,7 +13,7 @@ signed lifecycle webhooks.
 npm install @accountingkit/sdk
 ```
 
-Requires Node.js 20+, Bun, or any runtime with global `fetch` and `node:crypto`. Zero runtime
+Requires Node.js 24+, Bun, or any runtime with global `fetch` and `node:crypto`. Zero runtime
 dependencies.
 
 ## Quick start (60-second test Sandbox Ledger)
@@ -26,10 +26,9 @@ const accounting = new AccountingKitClient({
 })
 
 // Provision a pre-seeded test Sandbox Ledger with zero OAuth setup
-const connection = await accounting.createSandboxConnection(
-  {external_account_id: 'demo-tenant-01'},
-  'sandbox-demo-01',
-)
+const connection = await accounting.createSandboxConnection({
+  external_account_id: 'demo-tenant-01',
+})
 
 const contacts = await accounting.listResources(connection.connection_id, 'contacts')
 

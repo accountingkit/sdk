@@ -26,7 +26,8 @@ const WEBHOOK_EVENT_TYPES: readonly CustomerWebhookEventType[] = [
 
 describe('AccountingKitClient', () => {
   test('fetches P&L with explicit dates and basis as a read-only request', async () => {
-    const fetcher = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
+    const fetcher = vi
+      .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
       .mockResolvedValue(new Response(JSON.stringify({success: true, data: {currency: 'USD'}})))
     const client = new AccountingKitClient({
       apiKey: 'aa_test_secret',
@@ -44,7 +45,8 @@ describe('AccountingKitClient', () => {
     expect(fetcher.mock.calls[0]?.[1]?.method).toBe('GET')
   })
   test('reads connection capabilities without a mutation or idempotency key', async () => {
-    const fetcher = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
+    const fetcher = vi
+      .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
       .mockResolvedValue(new Response(JSON.stringify({success: true, data: {resources: []}})))
     const client = new AccountingKitClient({
       apiKey: 'aa_test_secret',
@@ -59,18 +61,20 @@ describe('AccountingKitClient', () => {
     expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).has('Idempotency-Key')).toBe(false)
   })
   test('discovers installed and planned accounting providers', async () => {
-    const fetcher = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          data: [
-            {key: 'xero', availability: 'available'},
-            {key: 'quickbooks_online', availability: 'coming_soon'},
-          ],
-        }),
-        {headers: {'Content-Type': 'application/json'}},
-      ),
-    )
+    const fetcher = vi
+      .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: [
+              {key: 'xero', availability: 'available'},
+              {key: 'quickbooks_online', availability: 'coming_soon'},
+            ],
+          }),
+          {headers: {'Content-Type': 'application/json'}},
+        ),
+      )
     const client = new AccountingKitClient({
       apiKey: 'aa_test_secret',
       baseUrl: 'https://api.example.test',
@@ -84,16 +88,18 @@ describe('AccountingKitClient', () => {
   })
 
   test('sends bearer authentication and idempotency headers', async () => {
-    const fetcher = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          message: 'queued',
-          data: {operation_id: 'operation-1'},
-        }),
-        {status: 202, headers: {'Content-Type': 'application/json'}},
-      ),
-    )
+    const fetcher = vi
+      .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            success: true,
+            message: 'queued',
+            data: {operation_id: 'operation-1'},
+          }),
+          {status: 202, headers: {'Content-Type': 'application/json'}},
+        ),
+      )
     const client = new AccountingKitClient({
       apiKey: 'aa_test_secret',
       baseUrl: 'https://api.example.test/',
@@ -117,17 +123,19 @@ describe('AccountingKitClient', () => {
   })
 
   test('returns pagination metadata with normalized resources', async () => {
-    const fetcher = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          message: 'ok',
-          data: [],
-          meta: {current_page: 2, limit: 10, total_records: 12, total_pages: 2},
-        }),
-        {headers: {'Content-Type': 'application/json'}},
-      ),
-    )
+    const fetcher = vi
+      .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            success: true,
+            message: 'ok',
+            data: [],
+            meta: {current_page: 2, limit: 10, total_records: 12, total_pages: 2},
+          }),
+          {headers: {'Content-Type': 'application/json'}},
+        ),
+      )
     const client = new AccountingKitClient({
       apiKey: 'aa_test_secret',
       baseUrl: 'https://api.example.test',
@@ -143,7 +151,8 @@ describe('AccountingKitClient', () => {
   })
 
   test('throws a structured error without exposing credentials', async () => {
-    const fetcher = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
+    const fetcher = vi
+      .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
       .mockResolvedValue(
         new Response(
           JSON.stringify({success: false, code: 'RATE_LIMITED', message: 'Try again later'}),
@@ -169,7 +178,8 @@ describe('AccountingKitClient', () => {
   })
 
   test('supports provider-id reads, live search, and provider-rendered PO downloads', async () => {
-    const fetcher = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
+    const fetcher = vi
+      .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
       .mockResolvedValueOnce(
         new Response(JSON.stringify({success: true, data: {provider_id: 'invoice-1'}}), {
           headers: {'Content-Type': 'application/json'},
@@ -209,12 +219,14 @@ describe('AccountingKitClient', () => {
   })
 
   test('supports operation replay, delivery replay, and status-aware invoice cancellation', async () => {
-    const fetcher = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>().mockImplementation(
-      async () =>
-        new Response(JSON.stringify({success: true, data: {operation_id: 'operation-1'}}), {
-          headers: {'Content-Type': 'application/json'},
-        }),
-    )
+    const fetcher = vi
+      .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
+      .mockImplementation(
+        async () =>
+          new Response(JSON.stringify({success: true, data: {operation_id: 'operation-1'}}), {
+            headers: {'Content-Type': 'application/json'},
+          }),
+      )
     const client = new AccountingKitClient({
       apiKey: 'aa_test_secret',
       baseUrl: 'https://api.example.test',
@@ -248,12 +260,14 @@ describe('AccountingKitClient', () => {
   })
 
   test('queues invoice-first reconciliation with an idempotency key', async () => {
-    const fetcher = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>().mockResolvedValue(
-      new Response(JSON.stringify({success: true, data: {operation_id: 'sync-1'}}), {
-        status: 202,
-        headers: {'Content-Type': 'application/json'},
-      }),
-    )
+    const fetcher = vi
+      .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValue(
+        new Response(JSON.stringify({success: true, data: {operation_id: 'sync-1'}}), {
+          status: 202,
+          headers: {'Content-Type': 'application/json'},
+        }),
+      )
     const client = new AccountingKitClient({
       apiKey: 'aa_test_secret',
       baseUrl: 'https://api.example.test',
@@ -275,12 +289,14 @@ describe('AccountingKitClient', () => {
   })
 
   test('can emit invoice snapshots for a consumer bootstrap', async () => {
-    const fetcher = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>().mockResolvedValue(
-      new Response(JSON.stringify({success: true, data: {operation_id: 'operation-1'}}), {
-        status: 202,
-        headers: {'Content-Type': 'application/json'},
-      }),
-    )
+    const fetcher = vi
+      .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValue(
+        new Response(JSON.stringify({success: true, data: {operation_id: 'operation-1'}}), {
+          status: 202,
+          headers: {'Content-Type': 'application/json'},
+        }),
+      )
     const client = new AccountingKitClient({
       apiKey: 'aa_test_secret',
       baseUrl: 'https://api.example.test',
@@ -296,11 +312,13 @@ describe('AccountingKitClient', () => {
   })
 
   test('lists terminal webhook deliveries for operational recovery', async () => {
-    const fetcher = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>().mockResolvedValue(
-      new Response(JSON.stringify({success: true, data: []}), {
-        headers: {'Content-Type': 'application/json'},
-      }),
-    )
+    const fetcher = vi
+      .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValue(
+        new Response(JSON.stringify({success: true, data: []}), {
+          headers: {'Content-Type': 'application/json'},
+        }),
+      )
     const client = new AccountingKitClient({
       apiKey: 'aa_test_secret',
       baseUrl: 'https://api.example.test',
@@ -315,7 +333,8 @@ describe('AccountingKitClient', () => {
   })
 
   test('calls quote.get_online_url and invoice.email provider actions', async () => {
-    const fetcher = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
+    const fetcher = vi
+      .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -358,20 +377,22 @@ describe('AccountingKitClient', () => {
   })
 
   test('provisions a zero-setup test Sandbox Ledger connection', async () => {
-    const fetcher = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          success: true,
-          data: {
-            connection_id: 'conn-sbx-1',
-            provider: 'sandbox',
-            environment: 'test',
-            status: 'active',
-          },
-        }),
-        {status: 201, headers: {'Content-Type': 'application/json'}},
-      ),
-    )
+    const fetcher = vi
+      .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              connection_id: 'conn-sbx-1',
+              provider: 'sandbox',
+              environment: 'test',
+              status: 'active',
+            },
+          }),
+          {status: 201, headers: {'Content-Type': 'application/json'}},
+        ),
+      )
     const client = new AccountingKitClient({
       apiKey: 'acct_test_secret',
       baseUrl: 'https://api.example.test',
@@ -388,7 +409,8 @@ describe('AccountingKitClient', () => {
   })
 
   test('lists, uploads, and downloads attachments on quotes, purchase_orders, and invoices', async () => {
-    const fetcher = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
+    const fetcher = vi
+      .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -491,7 +513,7 @@ describe('AccountingKit webhook verification', () => {
   })
 
   test('accepts every webhook event type declared in contracts and rejects malformed payloads', () => {
-        const timestamp = 1_787_756_000
+    const timestamp = 1_787_756_000
     const secret = 'whsec_test'
     const options = {now: new Date(timestamp * 1000)}
     for (const eventType of WEBHOOK_EVENT_TYPES) {

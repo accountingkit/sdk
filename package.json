@@ -23,7 +23,7 @@
   "author": "AccountingKit <hello@accountingkit.dev>",
   "repository": {
     "type": "git",
-    "url": "https://github.com/accountingkit/sdk.git"
+    "url": "git+https://github.com/accountingkit/sdk.git"
   },
   "files": [
     "dist",
@@ -44,18 +44,20 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsdown src/index.ts --format esm --dts --clean",
+    "build": "rm -rf dist && bun build src/index.ts --outdir dist --target node --format esm && tsc -p tsconfig.build.json",
+    "format": "bun fmt",
+    "format:check": "bun fmt --check",
     "prepublishOnly": "bun run build && bun run typecheck && bun run test",
     "test": "bun test --parallel --randomize",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "bun check --no-script"
   },
   "devDependencies": {
-    "@types/bun": "^1.3.0",
-    "@types/node": "^22.0.0",
-    "tsdown": "^0.15.0",
-    "typescript": "^5.8.0"
+    "@types/bun": "^1.4.5",
+    "@types/node": "^24.19.4",
+    "typescript": "^7.0.2"
   },
   "engines": {
-    "node": ">=20.0.0"
-  }
+    "node": ">=24.0.0"
+  },
+  "packageManager": "bun@1.4.5"
 }
