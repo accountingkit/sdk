@@ -408,6 +408,36 @@ describe('AccountingKitClient', () => {
     })
   })
 
+  test('passes credit_type when listing credit_notes', async () => {
+    const fetcher = vi
+      .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            success: true,
+            message: 'ok',
+            data: [],
+            meta: {page: 1, limit: 20, total: 0, total_pages: 0},
+          }),
+          {headers: {'Content-Type': 'application/json'}},
+        ),
+      )
+    const client = new AccountingKitClient({
+      apiKey: 'acct_test_secret',
+      baseUrl: 'https://api.example.test',
+      fetch: fetcher as unknown as typeof fetch,
+    })
+
+    await client.listResources('conn-1', 'credit_notes', {
+      status: 'authorised',
+      credit_type: 'accounts_payable',
+    })
+
+    expect(fetcher.mock.calls[0]?.[0]).toBe(
+      'https://api.example.test/v1/connections/conn-1/credit_notes?status=authorised&credit_type=accounts_payable',
+    )
+  })
+
   test('lists, uploads, and downloads attachments on quotes, purchase_orders, and invoices', async () => {
     const fetcher = vi
       .fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()

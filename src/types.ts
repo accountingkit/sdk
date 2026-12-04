@@ -112,12 +112,15 @@ export interface AccountingConnectionResponse {
   updated_at: string
 }
 
+export type AccountingCreditType = 'accounts_receivable' | 'accounts_payable'
+
 export interface AccountingResourceQuery {
   page: number
   limit: number
   status?: string
   number?: string
   external_reference?: string
+  credit_type?: AccountingCreditType
 }
 
 export interface AccountingResourceResponse {
