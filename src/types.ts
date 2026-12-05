@@ -20,8 +20,12 @@ export type AccountingResourceType =
   | 'quotes'
   | 'payments'
   | 'purchase_orders'
+  | 'bills'
+  | 'bill_payments'
+  | 'expenses'
   | 'accounts'
   | 'tax_rates'
+  | 'tracking_categories'
   | 'branding_themes'
 
 export type OperationState =
@@ -41,11 +45,14 @@ export type AutomationRecipe =
   | 'invoice.create'
   | 'invoice.record_payment'
   | 'purchase_order.create'
+  | 'bill.create'
+  | 'bill.record_payment'
+  | 'expense.create'
   | 'document.fetch'
 
 export type ConnectionStatus = 'pending' | 'active' | 'action_required' | 'disconnected'
 
-export type AttachmentParentResourceType = 'invoices' | 'quotes' | 'purchase_orders'
+export type AttachmentParentResourceType = 'invoices' | 'quotes' | 'purchase_orders' | 'bills'
 
 export type CustomerWebhookEventType =
   | 'connection.created'
@@ -69,6 +76,18 @@ export type PaginationMeta = {
   total_pages: number
 }
 
+export type FinancialReportType =
+  | 'profit_and_loss'
+  | 'balance_sheet'
+  | 'cash_flow'
+  | 'trial_balance'
+  | 'aged_receivables'
+  | 'aged_payables'
+
+export type ReportBasis = 'accrual' | 'cash'
+
+export type ComparativeTimeframe = 'month' | 'quarter' | 'year'
+
 export interface CreateApiConnectSessionRequest {
   provider: AccountingProviderName
   external_account_id: string
@@ -76,7 +95,7 @@ export interface CreateApiConnectSessionRequest {
   provider_app_id?: string
   account_id?: string
   retention_mode: 'cached' | 'zero'
-  reports?: 'profit_and_loss'[]
+  reports?: FinancialReportType[]
   attachments?: boolean
   metadata: Record<string, unknown>
 }
@@ -137,6 +156,22 @@ export interface AccountingResourceResponse {
   source: 'provider' | 'cache'
 }
 
+export interface TrackingCategoryResponse extends AccountingResourceResponse {
+  resource_type: 'tracking_categories'
+  data: {
+    category_type: 'tracking' | 'class' | 'department' | 'location' | 'project'
+    dimension_id: string
+    name: string
+    status: 'active' | 'archived' | 'unknown'
+    options: Array<{
+      id: string
+      remote_id: string
+      name: string
+      status: 'active' | 'archived' | 'unknown'
+    }>
+  }
+}
+
 export interface UploadAttachmentRequest {
   file_name: string
   content_type: string
@@ -153,6 +188,31 @@ export interface AccountingAttachmentResponse {
   content_type: string | null
   size_bytes: number | null
   include_online: boolean | null
+}
+
+export interface AllocateCreditNoteRequest {
+  invoice_id: string
+  amount: number
+  date?: string
+}
+
+export interface CreditNoteAllocationResponse {
+  allocation_id: string | null
+  credit_note_resource_id: string
+  credit_note_provider_id: string
+  invoice_provider_id: string
+  invoice_number: string | null
+  amount: string
+  currency: string | null
+  date: string | null
+  status: 'active' | 'deleted'
+}
+
+export interface DeleteCreditNoteAllocationResponse {
+  allocation_id: string
+  credit_note_resource_id: string
+  credit_note_provider_id: string
+  status: 'deleted'
 }
 
 export interface AutomationInput {
@@ -179,6 +239,11 @@ export interface AccountingOperationResponse {
 export interface CancelInvoiceResponse {
   resource: AccountingResourceResponse
   cancellation_status: 'deleted' | 'voided'
+}
+
+export interface DeleteResourceResponse {
+  resource: AccountingResourceResponse | null
+  deletion_status: 'deleted' | 'archived'
 }
 
 export interface CustomerWebhookEvent<
@@ -332,7 +397,29 @@ export interface AccountingCapabilityManifest {
 export interface ProfitAndLossQuery {
   from_date: string
   to_date: string
-  basis: 'accrual' | 'cash'
+  basis: ReportBasis
+}
+
+export interface BalanceSheetQuery {
+  as_of_date: string
+  basis: ReportBasis
+  periods?: number
+  timeframe?: ComparativeTimeframe
+}
+
+export interface CashFlowQuery {
+  from_date: string
+  to_date: string
+}
+
+export interface TrialBalanceQuery {
+  as_of_date: string
+  basis: ReportBasis
+}
+
+export interface AgedReportQuery {
+  as_of_date: string
+  contact_id?: string
 }
 
 export interface AccountingReportCell {
@@ -347,20 +434,139 @@ export interface AccountingReportRow {
   rows: AccountingReportRow[]
 }
 
-export interface ProfitAndLossResponse {
+export interface FinancialStatementColumn {
+  key: string
+  label: string
+  start_date: string | null
+  end_date: string | null
+}
+
+export interface FinancialStatementPeriod {
+  from_date: string | null
+  to_date: string | null
+  as_of_date: string | null
+  periods: number | null
+  timeframe: ComparativeTimeframe | null
+}
+
+export interface FinancialStatementValue {
+  column_key: string
+  amount: string | null
+  raw_value: string
+}
+
+export interface FinancialStatementRow {
+  type: 'row' | 'summary'
+  label: string
+  account_id: string | null
+  contact_id: string | null
+  values: FinancialStatementValue[]
+  attributes: {id: string; value: string}[]
+}
+
+export interface FinancialStatementSection {
+  title: string | null
+  rows: FinancialStatementRow[]
+  sections: FinancialStatementSection[]
+  summary: FinancialStatementRow | null
+}
+
+export interface FinancialStatementBody {
+  name: string
+  titles: string[]
+  reported_date: string
+  columns: FinancialStatementColumn[]
+  sections: FinancialStatementSection[]
+  totals: FinancialStatementRow[]
+  rows: AccountingReportRow[]
+}
+
+interface FinancialReportEnvelopeBase {
   connection_id: string
   provider: AccountingProviderName
-  report_type: 'profit_and_loss'
-  from_date: string
-  to_date: string
-  basis: 'accrual' | 'cash'
   currency: string
   fetched_at: string
   source: 'provider'
-  report: {
-    name: string
-    titles: string[]
-    reported_date: string
-    rows: AccountingReportRow[]
-  }
+  period: FinancialStatementPeriod
+  report: FinancialStatementBody
+}
+
+export interface ProfitAndLossResponse extends FinancialReportEnvelopeBase {
+  report_type: 'profit_and_loss'
+  from_date: string
+  to_date: string
+  basis: ReportBasis
+}
+
+export interface BalanceSheetResponse extends FinancialReportEnvelopeBase {
+  report_type: 'balance_sheet'
+  as_of_date: string
+  basis: ReportBasis
+  periods: number | null
+  timeframe: ComparativeTimeframe | null
+}
+
+export interface CashFlowResponse extends FinancialReportEnvelopeBase {
+  report_type: 'cash_flow'
+  from_date: string
+  to_date: string
+  basis: 'cash'
+  source_report: string | null
+}
+
+export interface TrialBalanceResponse extends FinancialReportEnvelopeBase {
+  report_type: 'trial_balance'
+  as_of_date: string
+  basis: ReportBasis
+}
+
+export interface AgedReceivablesResponse extends FinancialReportEnvelopeBase {
+  report_type: 'aged_receivables'
+  as_of_date: string
+  basis: 'accrual'
+  contact_id: string | null
+}
+
+export interface AgedPayablesResponse extends FinancialReportEnvelopeBase {
+  report_type: 'aged_payables'
+  as_of_date: string
+  basis: 'accrual'
+  contact_id: string | null
+}
+
+export type FinancialReportResponse =
+  | ProfitAndLossResponse
+  | BalanceSheetResponse
+  | CashFlowResponse
+  | TrialBalanceResponse
+  | AgedReceivablesResponse
+  | AgedPayablesResponse
+
+export type McpPermissionPreset = 'read_only' | 'read_write'
+
+export interface CreateMcpTokenRequest {
+  name: string
+  permission_preset?: McpPermissionPreset
+  allowed_resources?: AccountingResourceType[] | null
+  expires_in_days?: number | null
+}
+
+export interface McpTokenResponse {
+  mcp_token_id: string
+  connection_id: string
+  environment: AccountingEnvironmentMode
+  name: string
+  permission_preset: McpPermissionPreset
+  allowed_resources: AccountingResourceType[] | null
+  prefix: string
+  last_four: string
+  endpoint_url: string
+  expires_at: string | null
+  last_used_at: string | null
+  revoked_at: string | null
+  created_at: string
+}
+
+export interface CreatedMcpTokenResponse extends McpTokenResponse {
+  secret: string
 }
