@@ -7,19 +7,36 @@ import type {
   AccountingResourceQuery,
   AccountingResourceResponse,
   AccountingResourceType,
+  AgedPayablesResponse,
+  AgedReceivablesResponse,
+  AgedReportQuery,
+  AllocateCreditNoteRequest,
   AttachmentParentResourceType,
   AutomationInput,
+  BalanceSheetQuery,
+  BalanceSheetResponse,
   CancelInvoiceResponse,
+  CashFlowQuery,
+  CashFlowResponse,
   ConnectSessionResponse,
   CreateApiConnectSessionRequest,
+  CreateMcpTokenRequest,
   CreateSandboxConnectionRequest,
+  CreatedMcpTokenResponse,
   CreatedWebhookEndpointResponse,
+  CreditNoteAllocationResponse,
   CustomerWebhookEvent,
   CustomerWebhookEventType,
+  DeleteCreditNoteAllocationResponse,
+  DeleteResourceResponse,
   ListWebhookDeliveriesQuery,
+  McpTokenResponse,
   PaginationMeta,
   ProfitAndLossQuery,
   ProfitAndLossResponse,
+  TrackingCategoryResponse,
+  TrialBalanceQuery,
+  TrialBalanceResponse,
   UploadAttachmentRequest,
   WebhookEndpointResponse,
   WebhookDeliveryResponse,
@@ -104,8 +121,14 @@ export interface AccountingKitClientOptions {
   fetch?: typeof fetch
 }
 
-export interface ListResourcesResult {
-  data: AccountingResourceResponse[]
+type ResourceResponse<T extends AccountingResourceType> = T extends 'tracking_categories'
+  ? TrackingCategoryResponse
+  : AccountingResourceResponse
+
+export interface ListResourcesResult<
+  T extends AccountingResourceResponse = AccountingResourceResponse,
+> {
+  data: T[]
   meta: PaginationMeta
 }
 
@@ -201,6 +224,7 @@ export type ProviderAction =
   | 'invoice.get_online_url'
   | 'quote.get_online_url'
   | 'invoice.email'
+  | 'quote.email'
   | 'organization.get_deep_link'
 
 interface RequestOptions {
@@ -272,7 +296,7 @@ export class AccountingKitClient {
   async syncConnection(
     connectionId: string,
     idempotencyKey: string,
-    scope: 'invoices' | 'quotes' | 'all' = 'invoices',
+    scope: 'invoices' | 'quotes' | 'bills' | 'all' = 'invoices',
     emitInvoiceSnapshots = false,
   ): Promise<AccountingOperationResponse> {
     return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/sync`, {
@@ -282,14 +306,32 @@ export class AccountingKitClient {
     })
   }
 
-  async listResources(
+  async listResources<T extends AccountingResourceType>(
     connectionId: string,
-    resourceType: AccountingResourceType,
+    resourceType: T,
     query: Partial<AccountingResourceQuery> = {},
-  ): Promise<ListResourcesResult> {
+  ): Promise<ListResourcesResult<ResourceResponse<T>>> {
     const path = this.resourcePath(connectionId, resourceType) + queryString(query)
-    const envelope = await this.requestEnvelope<PaginatedEnvelope<AccountingResourceResponse>>(path)
+    const envelope = await this.requestEnvelope<PaginatedEnvelope<ResourceResponse<T>>>(path)
     return {data: envelope.data, meta: envelope.meta}
+  }
+
+  listTrackingCategories(
+    connectionId: string,
+    query: Partial<Pick<AccountingResourceQuery, 'page' | 'limit' | 'status'>> = {},
+  ): Promise<ListResourcesResult<TrackingCategoryResponse>> {
+    return this.listResources(connectionId, 'tracking_categories', query)
+  }
+
+  getTrackingCategory(connectionId: string, providerId: string): Promise<TrackingCategoryResponse> {
+    return this.getResourceByProviderId(connectionId, 'tracking_categories', providerId)
+  }
+
+  searchTrackingCategories(
+    connectionId: string,
+    query: {name?: string; status?: string; provider_id?: string; page?: number},
+  ): Promise<TrackingCategoryResponse[]> {
+    return this.searchResources(connectionId, 'tracking_categories', query)
   }
 
   async getCapabilities(connectionId: string): Promise<AccountingCapabilityManifest> {
@@ -305,33 +347,75 @@ export class AccountingKitClient {
     )
   }
 
-  async getResource(
+  async getBalanceSheet(
     connectionId: string,
-    resourceType: AccountingResourceType,
+    query: Omit<BalanceSheetQuery, 'basis'> & {basis?: BalanceSheetQuery['basis']},
+  ): Promise<BalanceSheetResponse> {
+    return this.request(
+      `/v1/connections/${encodeURIComponent(connectionId)}/reports/balance-sheet${queryString(query)}`,
+    )
+  }
+
+  async getCashFlow(connectionId: string, query: CashFlowQuery): Promise<CashFlowResponse> {
+    return this.request(
+      `/v1/connections/${encodeURIComponent(connectionId)}/reports/cash-flow${queryString(query)}`,
+    )
+  }
+
+  async getTrialBalance(
+    connectionId: string,
+    query: Omit<TrialBalanceQuery, 'basis'> & {basis?: TrialBalanceQuery['basis']},
+  ): Promise<TrialBalanceResponse> {
+    return this.request(
+      `/v1/connections/${encodeURIComponent(connectionId)}/reports/trial-balance${queryString(query)}`,
+    )
+  }
+
+  async getAgedReceivables(
+    connectionId: string,
+    query: AgedReportQuery,
+  ): Promise<AgedReceivablesResponse> {
+    return this.request(
+      `/v1/connections/${encodeURIComponent(connectionId)}/reports/aged-receivables${queryString(query)}`,
+    )
+  }
+
+  async getAgedPayables(
+    connectionId: string,
+    query: AgedReportQuery,
+  ): Promise<AgedPayablesResponse> {
+    return this.request(
+      `/v1/connections/${encodeURIComponent(connectionId)}/reports/aged-payables${queryString(query)}`,
+    )
+  }
+
+  async getResource<T extends AccountingResourceType>(
+    connectionId: string,
+    resourceType: T,
     resourceId: string,
-  ): Promise<AccountingResourceResponse> {
+  ): Promise<ResourceResponse<T>> {
     return this.request(
       `${this.resourcePath(connectionId, resourceType)}/${encodeURIComponent(resourceId)}`,
     )
   }
 
-  async getResourceByProviderId(
+  async getResourceByProviderId<T extends AccountingResourceType>(
     connectionId: string,
-    resourceType: AccountingResourceType,
+    resourceType: T,
     providerId: string,
     options: {maxAgeSeconds?: number} = {},
-  ): Promise<AccountingResourceResponse> {
+  ): Promise<ResourceResponse<T>> {
     const query = options.maxAgeSeconds ? `?max_age_seconds=${options.maxAgeSeconds}` : ''
     return this.request(
       `${this.resourcePath(connectionId, resourceType)}/by-provider-id/${encodeURIComponent(providerId)}${query}`,
     )
   }
 
-  async searchResources(
+  async searchResources<T extends AccountingResourceType>(
     connectionId: string,
-    resourceType: AccountingResourceType,
+    resourceType: T,
     query: Record<string, unknown>,
-  ): Promise<AccountingResourceResponse[]> {
+  ): Promise<ResourceResponse<T>[]> {
     return this.request(`${this.resourcePath(connectionId, resourceType)}/search`, {
       method: 'POST',
       body: query,
@@ -361,6 +445,42 @@ export class AccountingKitClient {
     return this.request(
       `${this.resourcePath(connectionId, resourceType)}/${encodeURIComponent(resourceId)}`,
       {method: 'PATCH', body: input, idempotencyKey},
+    )
+  }
+
+  async deleteResource(
+    connectionId: string,
+    resourceType: AccountingResourceType,
+    resourceId: string,
+    idempotencyKey: string,
+  ): Promise<DeleteResourceResponse> {
+    return this.request(
+      `${this.resourcePath(connectionId, resourceType)}/${encodeURIComponent(resourceId)}`,
+      {method: 'DELETE', idempotencyKey},
+    )
+  }
+
+  async allocateCreditNote(
+    connectionId: string,
+    resourceId: string,
+    input: AllocateCreditNoteRequest,
+    idempotencyKey: string,
+  ): Promise<CreditNoteAllocationResponse> {
+    return this.request(
+      `${this.resourcePath(connectionId, 'credit_notes')}/${encodeURIComponent(resourceId)}/allocations`,
+      {method: 'POST', body: input, idempotencyKey},
+    )
+  }
+
+  async deleteCreditNoteAllocation(
+    connectionId: string,
+    resourceId: string,
+    allocationId: string,
+    idempotencyKey: string,
+  ): Promise<DeleteCreditNoteAllocationResponse> {
+    return this.request(
+      `${this.resourcePath(connectionId, 'credit_notes')}/${encodeURIComponent(resourceId)}/allocations/${encodeURIComponent(allocationId)}`,
+      {method: 'DELETE', idempotencyKey},
     )
   }
 
@@ -525,6 +645,14 @@ export class AccountingKitClient {
     return this.providerAction(connectionId, 'invoice.email', resourceId, options)
   }
 
+  async emailQuote(
+    connectionId: string,
+    resourceId: string,
+    options?: {email?: string},
+  ): Promise<{sent: true; resource_id: string; provider_id: string}> {
+    return this.providerAction(connectionId, 'quote.email', resourceId, options)
+  }
+
   async downloadProviderPdf(
     connectionId: string,
     action: 'invoice.download_pdf' | 'quote.download_pdf' | 'purchase_order.download_pdf',
@@ -547,6 +675,29 @@ export class AccountingKitClient {
       {method: 'POST', body: {provider_id: providerId}},
     )
     return response.arrayBuffer()
+  }
+
+  async listMcpTokens(connectionId: string): Promise<McpTokenResponse[]> {
+    return this.request<McpTokenResponse[]>(
+      `/v1/connections/${encodeURIComponent(connectionId)}/mcp-tokens`,
+    )
+  }
+
+  async createMcpToken(
+    connectionId: string,
+    input: CreateMcpTokenRequest,
+  ): Promise<CreatedMcpTokenResponse> {
+    return this.request<CreatedMcpTokenResponse>(
+      `/v1/connections/${encodeURIComponent(connectionId)}/mcp-tokens`,
+      {method: 'POST', body: input},
+    )
+  }
+
+  async revokeMcpToken(connectionId: string, mcpTokenId: string): Promise<void> {
+    await this.requestEnvelope(
+      `/v1/connections/${encodeURIComponent(connectionId)}/mcp-tokens/${encodeURIComponent(mcpTokenId)}`,
+      {method: 'DELETE'},
+    )
   }
 
   private resourcePath(connectionId: string, resourceType: AccountingResourceType): string {
