@@ -1,4 +1,20 @@
 import type {
+  PennylaneReadAction,
+  PennylaneWriteAction,
+  PennylaneSync,
+  NetSuiteRead,
+  NetSuiteWrite,
+  OdooRead,
+  SageIntacctRead,
+  SageIntacctWrite,
+  HoldedRead,
+  OdooWrite,
+  HoldedWrite,
+  RilletWebhookStatus,
+  ZohoBooksReadAction,
+  ZohoBooksWebhookSecret,
+  ZohoBooksWebhookStatus,
+  ZohoBooksWriteAction,
   AccountingAttachmentResponse,
   AccountingCapabilityManifest,
   AccountingConnectionResponse,
@@ -11,6 +27,7 @@ import type {
   AgedReceivablesResponse,
   AgedReportQuery,
   AllocateCreditNoteRequest,
+  ApiAccessResponse,
   AttachmentParentResourceType,
   AutomationInput,
   BalanceSheetQuery,
@@ -19,7 +36,6 @@ import type {
   CashFlowQuery,
   CashFlowResponse,
   ConnectSessionResponse,
-  CreateApiConnectSessionRequest,
   CreateMcpTokenRequest,
   CreateSandboxConnectionRequest,
   CreatedMcpTokenResponse,
@@ -41,7 +57,37 @@ import type {
   WebhookEndpointResponse,
   WebhookDeliveryResponse,
 } from './types.js'
+import {
+  sageAccountingFunctions,
+  type SageAccountingRead,
+  type SageAccountingWrite,
+  type SageAccountingChanges,
+} from './sage-accounting.js'
+export type * from './sage-accounting.js'
+import {fortnoxFunctions, type FortnoxRead, type FortnoxWrite} from './fortnox.js'
+export type * from './fortnox.js'
+import type {CampfireProposal, CampfireWrite} from './campfire.js'
+export type * from './campfire.js'
 import {createHmac, timingSafeEqual} from 'node:crypto'
+
+import {waitForOperation, type WaitForOperationOptions} from './operations.js'
+export type {WaitForOperationOptions} from './operations.js'
+import {bindConnection, type AccountingKitConnection} from './connection.js'
+import type {CreateApiConnectSessionInput} from './resource-types/index.js'
+export type {AccountingKitConnection, ConnectionResource, InvoiceLookup} from './connection.js'
+export type * from './resource-types/index.js'
+export type {ResourcePageOptions} from './pagination.js'
+
+import {AccountingKitError, isRecord as isPlainRecord} from './response-errors.js'
+import {
+  requestControls,
+  sendRequest,
+  type AccountingKitRequestOptions,
+  type RequestOptions,
+} from './transport.js'
+
+export {AccountingKitError, type AccountingKitErrorDetails} from './response-errors.js'
+export type {AccountingKitRequestOptions, AccountingKitResponseMetadata} from './transport.js'
 
 const DIGITS_ONLY_RE = /^\d+$/
 const SIGNATURE_HEX_RE = /^[a-f\d]{64}$/i
@@ -54,6 +100,7 @@ const CUSTOMER_WEBHOOK_EVENT_TYPES: Record<CustomerWebhookEventType, true> = {
   'connection.updated': true,
   'connection.disconnected': true,
   'sync.completed': true,
+  'acumatica.push': true,
   'invoice.updated': true,
   'invoice.payment_changed': true,
   'invoice.paid': true,
@@ -63,10 +110,6 @@ const CUSTOMER_WEBHOOK_EVENT_TYPES: Record<CustomerWebhookEventType, true> = {
   'quote.status_changed': true,
   'automation.succeeded': true,
   'automation.failed': true,
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function parseCustomerWebhookEvent<TData extends Record<string, unknown>>(
@@ -99,23 +142,7 @@ function parseCustomerWebhookEvent<TData extends Record<string, unknown>>(
   }
 }
 
-interface SuccessEnvelope<T> {
-  success: true
-  message: string
-  data: T
-}
-
-interface PaginatedEnvelope<T> extends SuccessEnvelope<T[]> {
-  meta: PaginationMeta
-}
-
-interface ErrorEnvelope {
-  success: false
-  code?: string
-  message?: string
-}
-
-export interface AccountingKitClientOptions {
+export interface AccountingKitClientOptions extends AccountingKitRequestOptions {
   apiKey: string
   baseUrl?: string
   fetch?: typeof fetch
@@ -217,33 +244,22 @@ export function constructWebhookEvent<
   return parseCustomerWebhookEvent<TData>(parsed)
 }
 
-export type ProviderAction =
+type ProviderPdfAction =
   | 'invoice.download_pdf'
+  | 'credit_note.download_pdf'
   | 'quote.download_pdf'
   | 'purchase_order.download_pdf'
+  | 'payment.download_pdf'
+  | 'sales_receipt.download_pdf'
+  | 'refund_receipt.download_pdf'
+
+export type ProviderAction =
+  | ProviderPdfAction
   | 'invoice.get_online_url'
   | 'quote.get_online_url'
   | 'invoice.email'
   | 'quote.email'
   | 'organization.get_deep_link'
-
-interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
-  body?: unknown
-  idempotencyKey?: string
-}
-
-export class AccountingKitError extends Error {
-  constructor(
-    message: string,
-    public readonly status: number,
-    public readonly code: string | undefined,
-    public readonly requestId: string | null,
-  ) {
-    super(message)
-    this.name = 'AccountingKitError'
-  }
-}
 
 function queryString<T extends object>(query: T): string {
   const values = new URLSearchParams()
@@ -255,27 +271,53 @@ function queryString<T extends object>(query: T): string {
 }
 
 export class AccountingKitClient {
-  private readonly apiKey: string
-  private readonly baseUrl: string
-  private readonly fetcher: typeof fetch
+  readonly #apiKey: string
+  readonly #baseUrl: string
+  readonly #fetcher: typeof fetch
+  readonly #controls: ReturnType<typeof requestControls>
 
   constructor(options: AccountingKitClientOptions) {
     if (!options.apiKey.trim()) throw new TypeError('apiKey is required')
-    this.apiKey = options.apiKey
-    this.baseUrl = (options.baseUrl ?? 'https://api.accountingkit.dev').replace(
+    this.#apiKey = options.apiKey
+    this.#baseUrl = (options.baseUrl ?? 'https://api.accountingkit.dev').replace(
       TRAILING_SLASH_RE,
       '',
     )
-    this.fetcher = options.fetch ?? fetch
+    this.#fetcher = options.fetch ?? fetch
+    this.#controls = requestControls(options)
+  }
+
+  withOptions(options: AccountingKitRequestOptions): AccountingKitClient {
+    return new AccountingKitClient({
+      ...this.#controls,
+      ...options,
+      apiKey: this.#apiKey,
+      baseUrl: this.#baseUrl,
+      fetch: this.#fetcher,
+    })
+  }
+
+  connection(connectionId: string): AccountingKitConnection {
+    return bindConnection(
+      this,
+      connectionId,
+      (resource, query, signal) => {
+        const path = this.resourcePath(connectionId, resource) + queryString(query)
+        return this.withOptions({signal}).request(path, {response: 'cursor'})
+      },
+      this.#controls.signal,
+    )
+  }
+
+  async getMe(): Promise<ApiAccessResponse> {
+    return this.request('/v1/me')
   }
 
   async listProviders(): Promise<AccountingProviderCatalogEntry[]> {
-    return this.request('/v1/providers')
+    return this.request('/v1/providers', {response: 'list'})
   }
 
-  async createConnectSession(
-    input: CreateApiConnectSessionRequest,
-  ): Promise<ConnectSessionResponse> {
+  async createConnectSession(input: CreateApiConnectSessionInput): Promise<ConnectSessionResponse> {
     return this.request('/v1/connect-sessions', {method: 'POST', body: input})
   }
 
@@ -286,11 +328,14 @@ export class AccountingKitClient {
   }
 
   async listConnections(): Promise<AccountingConnectionResponse[]> {
-    return this.request('/v1/connections')
+    return this.request('/v1/connections', {response: 'list'})
   }
 
   async disconnectConnection(connectionId: string): Promise<void> {
-    await this.request(`/v1/connections/${encodeURIComponent(connectionId)}`, {method: 'DELETE'})
+    await this.request(`/v1/connections/${encodeURIComponent(connectionId)}`, {
+      method: 'DELETE',
+      response: 'void',
+    })
   }
 
   async syncConnection(
@@ -312,8 +357,7 @@ export class AccountingKitClient {
     query: Partial<AccountingResourceQuery> = {},
   ): Promise<ListResourcesResult<ResourceResponse<T>>> {
     const path = this.resourcePath(connectionId, resourceType) + queryString(query)
-    const envelope = await this.requestEnvelope<PaginatedEnvelope<ResourceResponse<T>>>(path)
-    return {data: envelope.data, meta: envelope.meta}
+    return this.request(path, {response: 'page'})
   }
 
   listTrackingCategories(
@@ -329,11 +373,384 @@ export class AccountingKitClient {
 
   searchTrackingCategories(
     connectionId: string,
-    query: {name?: string; status?: string; provider_id?: string; page?: number},
+    query: {
+      name?: string
+      number?: string
+      external_reference?: string
+      status?: string
+      provider_id?: string
+      page?: number
+    },
   ): Promise<TrackingCategoryResponse[]> {
     return this.searchResources(connectionId, 'tracking_categories', query)
   }
 
+  async listPennylaneChanges<T = unknown>(
+    connectionId: string,
+    query: {sync: PennylaneSync; after?: string; limit?: number},
+  ): Promise<{
+    changes: {version: string; provider_id: string; data: T}[]
+    next_cursor: string
+    has_more: boolean
+  }> {
+    return this.request(
+      '/v1/connections/' +
+        encodeURIComponent(connectionId) +
+        '/pennylane/changes' +
+        queryString(query),
+    )
+  }
+  async getPennylaneActions(connectionId: string): Promise<{
+    actions: (PennylaneReadAction | PennylaneWriteAction)[]
+    syncs: Partial<Record<PennylaneSync, {hours: number; scope: string}>>
+    definitions: Partial<
+      Record<
+        PennylaneReadAction | PennylaneWriteAction,
+        {
+          input: Record<string, unknown>
+          scope: string
+          confirmation_required: boolean
+          write: boolean
+        }
+      >
+    >
+  }> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/pennylane/actions`)
+  }
+  async readPennylane<T = unknown>(
+    connectionId: string,
+    input: {action: PennylaneReadAction; input?: Record<string, unknown>},
+  ): Promise<{data: T; has_more: boolean}> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/pennylane/read`, {
+      method: 'POST',
+      body: input,
+    })
+  }
+  async writePennylane(
+    connectionId: string,
+    input: {action: PennylaneWriteAction; input: Record<string, unknown>; confirm: true},
+    idempotencyKey: string,
+  ): Promise<AccountingOperationResponse> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/pennylane/write`, {
+      method: 'POST',
+      body: input,
+      idempotencyKey,
+    })
+  }
+
+  async getZohoBooksActions(connectionId: string): Promise<{
+    actions: (ZohoBooksReadAction | ZohoBooksWriteAction)[]
+    hourly_sync: string[]
+    definitions: Partial<
+      Record<
+        ZohoBooksReadAction | ZohoBooksWriteAction,
+        {fields: string[]; required: string[]; confirmation_required: boolean; write: boolean}
+      >
+    >
+  }> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/zoho-books/actions`)
+  }
+  async readZohoBooks<T = unknown>(
+    connectionId: string,
+    input: {action: ZohoBooksReadAction; input?: Record<string, unknown>},
+  ): Promise<{data: T; has_more: boolean}> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/zoho-books/read`, {
+      method: 'POST',
+      body: input,
+    })
+  }
+  async writeZohoBooks(
+    connectionId: string,
+    input: {action: ZohoBooksWriteAction; input: Record<string, unknown>; confirm?: true},
+    idempotencyKey: string,
+  ): Promise<AccountingOperationResponse> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/zoho-books/write`, {
+      method: 'POST',
+      body: input,
+      idempotencyKey,
+    })
+  }
+  async getZohoBooksWebhook(connectionId: string): Promise<ZohoBooksWebhookStatus> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/zoho-books/webhook`)
+  }
+  async createZohoBooksWebhookSecret(connectionId: string): Promise<ZohoBooksWebhookSecret> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/zoho-books/webhook`, {
+      method: 'POST',
+    })
+  }
+  async deleteZohoBooksWebhook(connectionId: string): Promise<void> {
+    await this.request(`/v1/connections/${encodeURIComponent(connectionId)}/zoho-books/webhook`, {
+      method: 'DELETE',
+      response: 'void',
+    })
+  }
+
+  async getRilletWebhook(connectionId: string): Promise<RilletWebhookStatus> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/rillet/webhook`)
+  }
+  async saveRilletWebhookToken(connectionId: string, token: string): Promise<RilletWebhookStatus> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/rillet/webhook`, {
+      method: 'PUT',
+      body: {token},
+    })
+  }
+  async deleteRilletWebhook(connectionId: string): Promise<void> {
+    await this.request(`/v1/connections/${encodeURIComponent(connectionId)}/rillet/webhook`, {
+      method: 'DELETE',
+      response: 'void',
+    })
+  }
+
+  sageAccounting(connectionId: string) {
+    return sageAccountingFunctions(this, connectionId)
+  }
+
+  async listSageAccountingChanges(
+    connectionId: string,
+    query: {after?: string; limit?: number} = {},
+  ): Promise<SageAccountingChanges> {
+    return this.request(
+      `/v1/connections/${encodeURIComponent(connectionId)}/sage-accounting/changes` +
+        queryString(query),
+    )
+  }
+
+  async readSageAccounting<T = unknown>(
+    connectionId: string,
+    input: SageAccountingRead,
+  ): Promise<{data: T; has_more: boolean}> {
+    return this.request(
+      `/v1/connections/${encodeURIComponent(connectionId)}/sage-accounting/read`,
+      {method: 'POST', body: input},
+    )
+  }
+
+  async writeSageAccounting(
+    connectionId: string,
+    input: SageAccountingWrite,
+    idempotencyKey: string,
+  ): Promise<AccountingOperationResponse> {
+    return this.request(
+      `/v1/connections/${encodeURIComponent(connectionId)}/sage-accounting/write`,
+      {method: 'POST', body: input, idempotencyKey},
+    )
+  }
+
+  async readSageIntacct<T = unknown>(
+    connectionId: string,
+    input: SageIntacctRead,
+  ): Promise<{data: T; has_more: boolean; next_cursor: string | null}> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/sage-intacct/read`, {
+      method: 'POST',
+      body: input,
+    })
+  }
+  async writeSageIntacct(
+    connectionId: string,
+    input: SageIntacctWrite,
+    idempotencyKey: string,
+  ): Promise<AccountingOperationResponse> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/sage-intacct/write`, {
+      method: 'POST',
+      body: input,
+      idempotencyKey,
+    })
+  }
+  async readOdoo<T = unknown>(
+    connectionId: string,
+    input: OdooRead,
+  ): Promise<{data: T; has_more: boolean; next_cursor: string | null}> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/odoo/read`, {
+      method: 'POST',
+      body: input,
+    })
+  }
+  async writeOdoo(
+    connectionId: string,
+    input: OdooWrite,
+    idempotencyKey: string,
+  ): Promise<AccountingOperationResponse> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/odoo/write`, {
+      method: 'POST',
+      body: input,
+      idempotencyKey,
+    })
+  }
+  async readNetSuite<T = unknown>(
+    connectionId: string,
+    input: NetSuiteRead,
+  ): Promise<{data: T; has_more: boolean}> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/netsuite/read`, {
+      method: 'POST',
+      body: input,
+    })
+  }
+  async writeNetSuite(
+    connectionId: string,
+    input: NetSuiteWrite,
+    idempotencyKey: string,
+  ): Promise<AccountingOperationResponse> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/netsuite/write`, {
+      method: 'POST',
+      body: input,
+      idempotencyKey,
+    })
+  }
+  async readHolded<T = unknown>(
+    connectionId: string,
+    input: HoldedRead,
+  ): Promise<{data: T; has_more: boolean; next_cursor: string | null}> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/holded/read`, {
+      method: 'POST',
+      body: input,
+    })
+  }
+  async writeHolded(
+    connectionId: string,
+    input: HoldedWrite,
+    idempotencyKey: string,
+  ): Promise<AccountingOperationResponse> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/holded/write`, {
+      method: 'POST',
+      body: input,
+      idempotencyKey,
+    })
+  }
+  async authorizeSevdesk(connectToken: string, apiToken: string): Promise<{connection_id: string}> {
+    return this.request('/v1/connect-sessions/sevdesk', {
+      method: 'POST',
+      body: {connect_token: connectToken, api_token: apiToken},
+    })
+  }
+
+  async readSevdesk<T = unknown>(
+    connectionId: string,
+    input: {path: string; version?: string; query?: Record<string, string>},
+  ): Promise<{data: T; has_more: boolean}> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/sevdesk/read`, {
+      method: 'POST',
+      body: input,
+    })
+  }
+  async writeSevdesk(
+    connectionId: string,
+    input: {
+      method: 'GET' | 'POST' | 'PUT' | 'DELETE'
+      path: string
+      version?: string
+      query?: Record<string, string>
+      body?: Record<string, unknown>
+    },
+    idempotencyKey: string,
+  ): Promise<AccountingOperationResponse> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/sevdesk/write`, {
+      method: 'POST',
+      body: input,
+      idempotencyKey,
+    })
+  }
+  async readAcumatica<T = unknown>(
+    connectionId: string,
+    input: {
+      path: string
+      endpoint?: string
+      version?: string
+      query?: Partial<
+        Record<'$top' | '$skip' | '$select' | '$expand' | '$custom' | '$filter', string>
+      >
+    },
+  ): Promise<{data: T; has_more: boolean}> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/acumatica/read`, {
+      method: 'POST',
+      body: input,
+    })
+  }
+  async writeAcumatica(
+    connectionId: string,
+    input: {
+      method: 'POST' | 'PUT' | 'DELETE'
+      endpoint?: string
+      version?: string
+      condition?: 'create' | 'update'
+      path: string
+      query?: Partial<
+        Record<'$top' | '$skip' | '$select' | '$expand' | '$custom' | '$filter', string>
+      >
+      body?: Record<string, unknown>
+    },
+    idempotencyKey: string,
+  ): Promise<AccountingOperationResponse> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/acumatica/write`, {
+      method: 'POST',
+      body: input,
+      idempotencyKey,
+    })
+  }
+  fortnox(connectionId: string) {
+    return fortnoxFunctions(this, connectionId)
+  }
+
+  async readFortnox<T = unknown>(
+    connectionId: string,
+    input: FortnoxRead,
+  ): Promise<{data: T; has_more: boolean}> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/fortnox/read`, {
+      method: 'POST',
+      body: input,
+    })
+  }
+  async writeFortnox(
+    connectionId: string,
+    input: FortnoxWrite,
+    idempotencyKey: string,
+  ): Promise<AccountingOperationResponse> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/fortnox/write`, {
+      method: 'POST',
+      body: input,
+      idempotencyKey,
+    })
+  }
+  async readMoneybird<T = unknown>(
+    connectionId: string,
+    input: {path: string; query?: Record<string, string>},
+  ): Promise<{data: T; has_more: boolean}> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/moneybird/read`, {
+      method: 'POST',
+      body: input,
+    })
+  }
+  async writeMoneybird(
+    connectionId: string,
+    input: {
+      method: 'POST' | 'PATCH' | 'PUT' | 'DELETE'
+      path: string
+      query?: Partial<Record<'contact_id' | 'start_date' | 'product_id', string>>
+      body?: Record<string, unknown>
+    },
+    idempotencyKey: string,
+  ): Promise<AccountingOperationResponse> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/moneybird/write`, {
+      method: 'POST',
+      body: input,
+      idempotencyKey,
+    })
+  }
+  async writeCampfire(
+    connectionId: string,
+    input: CampfireWrite,
+    idempotencyKey: string,
+  ): Promise<AccountingOperationResponse> {
+    return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/campfire/write`, {
+      method: 'POST',
+      body: input,
+      idempotencyKey,
+    })
+  }
+  async getCampfireWrite(connectionId: string, operationId: string): Promise<CampfireProposal> {
+    return this.request(
+      `/v1/connections/${encodeURIComponent(connectionId)}/campfire/writes/${encodeURIComponent(operationId)}`,
+    )
+  }
   async getCapabilities(connectionId: string): Promise<AccountingCapabilityManifest> {
     return this.request(`/v1/connections/${encodeURIComponent(connectionId)}/capabilities`)
   }
@@ -418,6 +835,7 @@ export class AccountingKitClient {
   ): Promise<ResourceResponse<T>[]> {
     return this.request(`${this.resourcePath(connectionId, resourceType)}/search`, {
       method: 'POST',
+      response: 'list',
       body: query,
     })
   }
@@ -491,6 +909,7 @@ export class AccountingKitClient {
   ): Promise<AccountingAttachmentResponse[]> {
     return this.request(
       `${this.resourcePath(connectionId, resourceType)}/${encodeURIComponent(resourceId)}/attachments`,
+      {response: 'list'},
     )
   }
 
@@ -513,14 +932,10 @@ export class AccountingKitClient {
     resourceId: string,
     attachmentId: string,
   ): Promise<{bytes: ArrayBuffer; contentType: string}> {
-    const response = await this.fetchResponse(
+    return this.request(
       `${this.resourcePath(connectionId, resourceType)}/${encodeURIComponent(resourceId)}/attachments/${encodeURIComponent(attachmentId)}`,
-      {method: 'GET'},
+      {response: 'attachment'},
     )
-    return {
-      bytes: await response.arrayBuffer(),
-      contentType: response.headers.get('content-type') ?? 'application/octet-stream',
-    }
   }
 
   async runAutomation(
@@ -536,6 +951,14 @@ export class AccountingKitClient {
 
   async getOperation(operationId: string): Promise<AccountingOperationResponse> {
     return this.request(`/v1/operations/${encodeURIComponent(operationId)}`)
+  }
+
+  /** Polls only GET /operations. Terminal failures are returned for inspection. */
+  waitForOperation(
+    operationId: string,
+    options: WaitForOperationOptions = {},
+  ): Promise<AccountingOperationResponse> {
+    return waitForOperation(this, operationId, this.#controls, options)
   }
 
   async replayOperation(
@@ -565,7 +988,7 @@ export class AccountingKitClient {
   async listWebhookDeliveries(
     query: Partial<ListWebhookDeliveriesQuery> = {},
   ): Promise<WebhookDeliveryResponse[]> {
-    return this.request(`/v1/webhook-deliveries${queryString(query)}`)
+    return this.request(`/v1/webhook-deliveries${queryString(query)}`, {response: 'list'})
   }
 
   async cancelInvoice(
@@ -593,7 +1016,7 @@ export class AccountingKitClient {
   }
 
   async listWebhookEndpoints(): Promise<WebhookEndpointResponse[]> {
-    return this.request('/v1/webhook-endpoints')
+    return this.request('/v1/webhook-endpoints', {response: 'list'})
   }
 
   async createWebhookEndpoint(
@@ -605,15 +1028,13 @@ export class AccountingKitClient {
   async disableWebhookEndpoint(webhookEndpointId: string): Promise<void> {
     await this.request(`/v1/webhook-endpoints/${encodeURIComponent(webhookEndpointId)}`, {
       method: 'DELETE',
+      response: 'void',
     })
   }
 
   async providerAction<T>(
     connectionId: string,
-    action: Exclude<
-      ProviderAction,
-      'invoice.download_pdf' | 'quote.download_pdf' | 'purchase_order.download_pdf'
-    >,
+    action: Exclude<ProviderAction, ProviderPdfAction>,
     resourceId?: string,
     options?: {providerId?: string; email?: string},
   ): Promise<T> {
@@ -655,31 +1076,30 @@ export class AccountingKitClient {
 
   async downloadProviderPdf(
     connectionId: string,
-    action: 'invoice.download_pdf' | 'quote.download_pdf' | 'purchase_order.download_pdf',
+    action: ProviderPdfAction,
     resourceId: string,
   ): Promise<ArrayBuffer> {
-    const response = await this.fetchResponse(
+    return this.request(
       `/v1/connections/${encodeURIComponent(connectionId)}/provider-actions/${action}`,
-      {method: 'POST', body: {resource_id: resourceId}},
+      {method: 'POST', response: 'pdf', body: {resource_id: resourceId}},
     )
-    return response.arrayBuffer()
   }
 
   async downloadProviderPdfByProviderId(
     connectionId: string,
-    action: 'invoice.download_pdf' | 'quote.download_pdf' | 'purchase_order.download_pdf',
+    action: ProviderPdfAction,
     providerId: string,
   ): Promise<ArrayBuffer> {
-    const response = await this.fetchResponse(
+    return this.request(
       `/v1/connections/${encodeURIComponent(connectionId)}/provider-actions/${action}`,
-      {method: 'POST', body: {provider_id: providerId}},
+      {method: 'POST', response: 'pdf', body: {provider_id: providerId}},
     )
-    return response.arrayBuffer()
   }
 
   async listMcpTokens(connectionId: string): Promise<McpTokenResponse[]> {
     return this.request<McpTokenResponse[]>(
       `/v1/connections/${encodeURIComponent(connectionId)}/mcp-tokens`,
+      {response: 'list'},
     )
   }
 
@@ -694,9 +1114,9 @@ export class AccountingKitClient {
   }
 
   async revokeMcpToken(connectionId: string, mcpTokenId: string): Promise<void> {
-    await this.requestEnvelope(
+    await this.request(
       `/v1/connections/${encodeURIComponent(connectionId)}/mcp-tokens/${encodeURIComponent(mcpTokenId)}`,
-      {method: 'DELETE'},
+      {method: 'DELETE', response: 'void'},
     )
   }
 
@@ -704,43 +1124,8 @@ export class AccountingKitClient {
     return `/v1/connections/${encodeURIComponent(connectionId)}/${resourceType}`
   }
 
-  private async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const envelope = await this.requestEnvelope<SuccessEnvelope<T>>(path, options)
-    return envelope.data
-  }
-
-  private async requestEnvelope<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const response = await this.fetchResponse(path, options)
-    return (await response.json()) as T
-  }
-
-  private async fetchResponse(path: string, options: RequestOptions): Promise<Response> {
-    const headers = new Headers({
-      Accept: 'application/json',
-      Authorization: `Bearer ${this.apiKey}`,
-    })
-    if (options.body !== undefined) headers.set('Content-Type', 'application/json')
-    if (options.idempotencyKey) headers.set('Idempotency-Key', options.idempotencyKey)
-
-    const response = await this.fetcher(`${this.baseUrl}${path}`, {
-      method: options.method ?? 'GET',
-      headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    })
-    if (response.ok) return response
-
-    let error: ErrorEnvelope | undefined
-    try {
-      error = (await response.json()) as ErrorEnvelope
-    } catch {
-      error = undefined
-    }
-    throw new AccountingKitError(
-      error?.message ?? `AccountingKit request failed with status ${response.status}`,
-      response.status,
-      error?.code,
-      response.headers.get('x-request-id'),
-    )
+  private request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+    return sendRequest(this.#fetcher, this.#baseUrl + path, this.#apiKey, this.#controls, options)
   }
 }
 
