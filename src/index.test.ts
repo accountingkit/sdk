@@ -1,5 +1,5 @@
 import {createHmac} from 'node:crypto'
-import {describe, expect, test, vi} from 'bun:test'
+import {describe, expect, expectTypeOf, test, vi} from 'bun:test'
 import {
   AccountingKitClient,
   AccountingKitError,
@@ -8,11 +8,12 @@ import {
   type CustomerWebhookEventType,
 } from './index'
 
-const WEBHOOK_EVENT_TYPES: readonly CustomerWebhookEventType[] = [
+const WEBHOOK_EVENT_TYPES = [
   'connection.created',
   'connection.updated',
   'connection.disconnected',
   'sync.completed',
+  'acumatica.push',
   'invoice.updated',
   'invoice.payment_changed',
   'invoice.paid',
@@ -22,7 +23,7 @@ const WEBHOOK_EVENT_TYPES: readonly CustomerWebhookEventType[] = [
   'quote.status_changed',
   'automation.succeeded',
   'automation.failed',
-]
+] as const
 
 type Fetch = (...args: Parameters<typeof fetch>) => Promise<Response>
 
@@ -877,6 +878,7 @@ describe('AccountingKit webhook verification', () => {
     const timestamp = 1_787_756_000
     const secret = 'whsec_test'
     const options = {now: new Date(timestamp * 1000)}
+    expectTypeOf<(typeof WEBHOOK_EVENT_TYPES)[number]>().toEqualTypeOf<CustomerWebhookEventType>()
     for (const eventType of WEBHOOK_EVENT_TYPES) {
       const body = JSON.stringify({
         id: `event-${eventType}`,

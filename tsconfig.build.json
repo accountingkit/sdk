@@ -8,5 +8,5 @@
     "noEmit": false,
     "types": ["node"]
   },
-  "include": ["src/index.ts", "src/types.ts"]
+  "include": ["src/index.ts", "src/resource-types/index.ts"]
 }
